@@ -1,6 +1,9 @@
 #!/bin/bash
 # MESA VS Code entrypoint. HOME=/config (linuxserver code-server layout).
 
+# MESA analysis-monitor beacon: a MESA_METRICS line every 10 s on the container log
+if [ -x /usr/local/bin/mesa-metrics.sh ]; then /usr/local/bin/mesa-metrics.sh </dev/null & fi
+
 # iRODS env, Data Store dotfiles (.gitconfig/.aws/.ssh), .env files, OSN mounts
 source /usr/local/bin/mesa-init.sh
 

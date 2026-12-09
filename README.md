@@ -163,7 +163,7 @@ make push-gpu
 
 - `make build build-gpu` layers on a fresh local CPU build instead of the published one.
 - Build args (`docker buildx build --build-arg ...`): `BASE_IMAGE`, `TORCH_INDEX_URL` (move to `.../whl/cu130` once every node runs R580+), `TORCH_VERSION`, `TORCHVISION_VERSION`, `OLLAMA_VERSION` + `OLLAMA_SHA256`, `CUDA_COMPAT_VERSION`. `CUDA_COMPAT_VERSION` (13.4) is the single compat pin: it sets both the `cuda-compat-13-4` package and `MESA_CUDA_COMPAT_DIR` (`/usr/local/cuda-13.4/compat`), and the build fails if that directory has no `libcuda.so.1`.
-- `gpu/test-gpu.sh` checks: host driver libs and nothing baked (T1), start as VICE does (T2), `mesa-gpu-check --ollama` (T3), nvcc SASS kernel, extensions + `nvtop`/`nvitop`, PyTorch env, Jupyter kernel, user config, clangd, the apt driver pin (T4a–g), the pin file and `apt-cache policy` (T4h; both apt checks are SKIPped without network), `docker exec bash -i` shells: forward-compat env as in the IDE and `nvitop` on `PATH` (T4i), and a start without a GPU (T5).
+- `gpu/test-gpu.sh` checks: host driver libs and nothing baked (T1), start as VICE does (T2), the metrics beacon's `MESA_METRICS v1` line on the container log (T2b), `mesa-gpu-check --ollama` (T3), nvcc SASS kernel, extensions + `nvtop`/`nvitop`, PyTorch env, Jupyter kernel, user config, clangd, the apt driver pin (T4a–g), the pin file and `apt-cache policy` (T4h; both apt checks are SKIPped without network), `docker exec bash -i` shells: forward-compat env as in the IDE and `nvitop` on `PATH` (T4i), and a start without a GPU (T5; the beacon then logs `"gpus":[]`).
 - CI alternative: the manual [`harbor-gpu`](.github/workflows/harbor-gpu.yml) workflow (Actions → harbor-gpu → Run workflow) builds on the digest of `:latest` and pushes `:gpu`, without a GPU test.
 - `:gpu` is **not** rebuilt when `:latest` is: rebuild it after CPU image changes.
 - Ollama: `latest/Dockerfile` and `gpu/Dockerfile` pin the same sha256-checked release tarball (`ARG OLLAMA_VERSION` / `OLLAMA_SHA256`; `install.sh` is no longer used anywhere). Keep the two pins equal: if `make build-gpu` warns `the CPU image ships Ollama X, not vY`, the GPU layer stores a second 2.2 GB copy. Bump both from the release's `sha256sum.txt` (`curl -fsSL https://github.com/ollama/ollama/releases/download/vX/sha256sum.txt`), then rebuild. Each version `ARG` is declared just above the first layer that uses it, and the CUDA compat and Ollama layers come after the PyTorch env, so an Ollama or `CUDA_COMPAT_VERSION` bump does not rebuild or re-push the 8.2 GB PyTorch layer.
@@ -203,10 +203,12 @@ The Dockerfile copies all config/asset files *after* the heavy layers, so editin
 ```
 latest/
   Dockerfile                    image definition (code-server + CUDA + conda + MESA agentic stack)
-  entry.sh                      container entrypoint (mesa-init, restores .vscode-server / Cline settings, launches code-server under tini)
+  entry.sh                      container entrypoint (starts the metrics beacon, mesa-init, restores .vscode-server / Cline settings, launches code-server under tini)
   config.yaml                   code-server config (auth: none)
   cline_mcp_settings.json       Cline MCP servers (irods, mesa, formation, filesystem)
   mesa-init.sh                  per-user startup (iRODS config, Data Store dotfile import, .env files, S3/OSN mounts)
+  mesa-metrics.sh               metrics beacon: a MESA_METRICS line on the container log every 10 s, read by the MESA Portal's
+                                Analyses → Monitor → Usage tab; unmodified copy of mesa-portal deploy/vice/mesa-metrics.sh, do not edit here
   01-custom                     MESA ANSI splash screen (/etc/motd)
   mesa-prompt.sh                shell prompt (/etc/profile.d)
   osn-mount.sh                  s3fs mounts for OSN/S3 buckets
