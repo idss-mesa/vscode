@@ -67,6 +67,29 @@ wait_http() { # container
     return 1
 }
 
+# Newest MESA_METRICS line on a container's log (empty if none). grep reads the
+# whole log (no -m1/-q): under pipefail an early grep exit could fail the pipe.
+beacon_line() { # container
+    docker logs "$1" 2>&1 | grep '^MESA_METRICS v1 {' | tail -1
+}
+# Wait (about 30 s) until the metrics beacon that entry.sh starts
+# (/usr/local/bin/mesa-metrics.sh, from the CPU image) has logged a line.
+wait_beacon() { # container
+    local c=$1 line i=0
+    while [ $i -lt 30 ]; do
+        line=$(beacon_line "$c")
+        if [ -n "$line" ]; then echo "beacon line after ${i}s: $line"; return 0; fi
+        if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" != true ]; then
+            echo "container exited without a MESA_METRICS line:"; docker logs --tail 30 "$c" 2>&1
+            return 1
+        fi
+        sleep 3; i=$((i + 3))
+    done
+    echo "no '^MESA_METRICS v1 {' line in docker logs within 30s (mesa-metrics.sh missing from the base image, or not started by entry.sh?)"
+    docker logs --tail 30 "$c" 2>&1
+    return 1
+}
+
 echo "== MESA VS Code GPU image test: $IMAGE (GPU=$GPU, logs in $LOG_DIR)"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "image $IMAGE not found (make build-gpu first)" >&2; exit 2; }
 
@@ -119,6 +142,19 @@ echo; echo "-- T2 start like VICE with a GPU"
 docker run -d --name "$C_GPU" "${GPUS[@]}" --user 1000 -e IPLANT_USER=mesa-test \
     -p "127.0.0.1::$PORT" "$IMAGE" >/dev/null
 check "T2 start (GPU)" "code-server answers on $PORT, container running" wait_http "$C_GPU"
+t2b() {
+    wait_beacon "$C_GPU" || return 1
+    # one sample can miss the GPU (the beacon gives nvidia-smi 5 s): poll the newest line
+    local line i=0
+    while [ $i -lt 30 ]; do
+        line=$(beacon_line "$C_GPU")
+        case "$line" in *'"gpus":[{"util":'*) echo "GPU sample: $line"; return 0 ;; esac
+        sleep 5; i=$((i + 5))
+    done
+    echo "empty gpus array in the newest MESA_METRICS line of a --gpus container: ${line:-<none>}"
+    return 1
+}
+check "T2b metrics beacon" "entry.sh started mesa-metrics.sh: a MESA_METRICS v1 line with a non-empty gpus array is on the container log" t2b
 
 # ---------------------------------------------------------------------------
 # T3: shared diagnostics, including an Ollama model on the GPU
@@ -450,7 +486,7 @@ echo; echo "-- T5 start WITHOUT a GPU"
 docker run -d --name "$C_NOGPU" --user 1000 -e IPLANT_USER=mesa-test -p "127.0.0.1::$PORT" "$IMAGE" >/dev/null
 t5() {
     wait_http "$C_NOGPU" || return 1
-    local out rc env1
+    local out rc env1 line
     out=$(timeout 600 docker exec -u 1000 "$C_NOGPU" mesa-gpu-check 2>&1); rc=$?
     printf '%s\n' "$out"
     echo "mesa-gpu-check exit status: $rc"
@@ -461,8 +497,12 @@ t5() {
     if grep -q '^LD_LIBRARY_PATH=.*compat' <<<"$env1"; then
         echo "forward-compat enabled without a GPU"; return 1
     fi
+    # the metrics beacon runs without a GPU too, with an empty gpus array
+    wait_beacon "$C_NOGPU" || return 1
+    line=$(beacon_line "$C_NOGPU")
+    case "$line" in *'"gpus":[]}') ;; *) echo "expected \"gpus\":[] in the newest MESA_METRICS line without a GPU: ${line:-<none>}"; return 1 ;; esac
 }
-check "T5 no GPU" "code-server starts; mesa-gpu-check reports the missing GPU (non-zero, no crash); compat stays off" t5
+check "T5 no GPU" "code-server starts; mesa-gpu-check reports the missing GPU (non-zero, no crash); compat stays off; beacon logs \"gpus\":[]" t5
 
 echo; echo "-- T6 MESA MCP stack"
 # MESA MCP stack: /opt/mesa imports mesa-mcp + mesa-ducklake on DuckDB 2.x (catalogs it writes are DuckDB 2-only)
