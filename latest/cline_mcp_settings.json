@@ -21,6 +21,20 @@
       "type": "streamableHttp",
       "url": "https://de.cyverse.org/formation/mcp"
     },
+    "jetstream": {
+      "timeout": 60,
+      "type": "stdio",
+      "command": "/usr/local/bin/jetstream-mcp",
+      "args": [
+        "--git-url",
+        "https://gitlab.com/jetstream-cloud/jetstream2/docs.git"
+      ]
+    },
+    "jetstream-auth": {
+      "timeout": 60,
+      "type": "streamableHttp",
+      "url": "https://mcp.jetstream-cloud.org/mcp"
+    },
     "filesystem": {
       "timeout": 60,
       "type": "stdio",
